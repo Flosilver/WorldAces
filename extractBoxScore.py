@@ -44,32 +44,53 @@ def prompt_user_for_team(teams):
         print("Invalid selection. Please enter a valid number from the list.")
 
 
+def calculate_ratio(numerator, denominator):
+    """Helper to safely calculate ratio without division by zero."""
+    if denominator <= 0:
+        return 0.0
+    return round(numerator / denominator, 3)
+
+
 def process_volleyball_games(folder_path, output_csv_path, target_team_name):
     """Processes JSON game files for the target team and exports a chronologically sorted CSV."""
     csv_headers = [
         "scheduledDate",
         "playerName",
         "jerseyNumber",
+        # Attack
         "attack_attempts",
         "attack_kills",
         "attack_errors",
+        "attack_efficiency",
+        "attack_performance",
+        # Serve
         "serve_attempts",
         "serve_aces",
         "serve_errors",
+        "serve_efficiency",
+        "serve_performance",
+        # Reception
         "reception_attempts",
         "reception_perfect",
         "reception_positive",
         "reception_overpasses",
         "reception_errors",
+        "reception_efficiency",
+        "reception_performance",
+        # Block
         "block_solo",
         "block_assists",
         "block_errors",
         "block_touches",
+        "block_efficiency",
+        "block_performance",
+        # Setting & Defense
         "setting_assists",
         "setting_errors",
         "setting_pass",
         "defense_digs",
         "defense_errors",
+        # Match Involvement
         "pointsPlayed",
         "pointsWonOnCourt",
     ]
@@ -95,7 +116,7 @@ def process_volleyball_games(folder_path, output_csv_path, target_team_name):
 
         scheduled_date = game_data.get("scheduledDate", "")
 
-        # Identify if target team is home or away in this game
+        # Identify if target team is home or away
         home_team = game_data.get("homeTeam", {})
         away_team = game_data.get("awayTeam", {})
 
@@ -104,10 +125,9 @@ def process_volleyball_games(folder_path, output_csv_path, target_team_name):
         elif away_team.get("name") == target_team_name:
             team_data = away_team
         else:
-            # Target team did not participate in this match
-            continue
+            continue  # Target team didn't play in this match
 
-        # Build map of player IDs to player metadata for the selected team
+        # Build roster map
         roster = team_data.get("roster", [])
         my_team_players = {}
         for player in roster:
@@ -128,7 +148,6 @@ def process_volleyball_games(folder_path, output_csv_path, target_team_name):
             for box in box_scores:
                 p_id = box.get("playerId")
 
-                # Track stats only if the player belongs to selected team
                 if p_id in my_team_players:
                     for cat in [
                         "attack",
@@ -149,34 +168,77 @@ def process_volleyball_games(folder_path, output_csv_path, target_team_name):
                         "pointsWonOnCourt", 0
                     )
 
-        # Append row for each player on team
+        # Build CSV rows including calculated Efficiency and Performance scores
         for p_id, info in my_team_players.items():
             stats = player_totals[p_id]
+
+            # --- 1. ATTACK ---
+            atk_attempts = stats["attack_attempts"]
+            atk_eff = calculate_ratio(stats["attack_kills"], atk_attempts)
+            atk_perf = calculate_ratio(
+                atk_attempts - stats["attack_errors"], atk_attempts
+            )
+
+            # --- 2. SERVE ---
+            srv_attempts = stats["serve_attempts"]
+            srv_eff = calculate_ratio(stats["serve_aces"], srv_attempts)
+            srv_perf = calculate_ratio(
+                srv_attempts - stats["serve_errors"], srv_attempts
+            )
+
+            # --- 3. RECEPTION ---
+            rec_attempts = stats["reception_attempts"]
+            rec_eff = calculate_ratio(stats["reception_perfect"], rec_attempts)
+            rec_perf = calculate_ratio(
+                rec_attempts - stats["reception_errors"], rec_attempts
+            )
+
+            # --- 4. BLOCK ---
+            blk_kills = stats["block_solo"] + stats["block_assists"]
+            blk_attempts = stats["block_touches"]
+            blk_eff = calculate_ratio(blk_kills, blk_attempts)
+            blk_perf = calculate_ratio(
+                blk_attempts - stats["block_errors"], blk_attempts
+            )
 
             row = [
                 scheduled_date,
                 info["name"],
                 info["jersey"],
+                # Attack
                 stats["attack_attempts"],
                 stats["attack_kills"],
                 stats["attack_errors"],
+                atk_eff,
+                atk_perf,
+                # Serve
                 stats["serve_attempts"],
                 stats["serve_aces"],
                 stats["serve_errors"],
+                srv_eff,
+                srv_perf,
+                # Reception
                 stats["reception_attempts"],
                 stats["reception_perfect"],
                 stats["reception_positive"],
                 stats["reception_overpasses"],
                 stats["reception_errors"],
+                rec_eff,
+                rec_perf,
+                # Block
                 stats["block_solo"],
                 stats["block_assists"],
                 stats["block_errors"],
                 stats["block_touches"],
+                blk_eff,
+                blk_perf,
+                # Setting & Defense
                 stats["setting_assists"],
                 stats["setting_errors"],
                 stats["setting_pass"],
                 stats["defense_digs"],
                 stats["defense_errors"],
+                # Misc
                 stats["pointsPlayed"],
                 stats["pointsWonOnCourt"],
             ]
@@ -192,7 +254,7 @@ def process_volleyball_games(folder_path, output_csv_path, target_team_name):
         writer.writerows(all_rows)
 
     print(
-        f"Done! Aggregated {len(all_rows)} player entries to '{output_csv_path}'."
+        f"Done! Aggregated {len(all_rows)} player entries with Efficiency & Performance metrics into '{output_csv_path}'."
     )
 
 
