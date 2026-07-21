@@ -4,9 +4,11 @@ import os
 from collections import defaultdict
 
 
-def process_volleyball_games(json_files, output_csv_path):
-    """Parses volleyball JSON game files and generates a box score CSV for your team."""
-    # Define headers for the CSV
+def process_volleyball_games(folder_path, output_csv_path):
+    """Scans a directory for JSON game files, aggregates box scores for homeTeam players,
+
+    and exports a chronologically sorted CSV.
+    """
     csv_headers = [
         "scheduledDate",
         "playerName",
@@ -37,9 +39,30 @@ def process_volleyball_games(json_files, output_csv_path):
 
     all_rows = []
 
-    for file_path in json_files:
+    # Get all .json files in the specified directory
+    if not os.path.exists(folder_path):
+        print(f"Directory '{folder_path}' does not exist.")
+        return
+
+    json_files = [
+        f for f in os.listdir(folder_path) if f.lower().endswith(".json")
+    ]
+
+    if not json_files:
+        print(f"No JSON files found in '{folder_path}'.")
+        return
+
+    print(f"Found {len(json_files)} JSON file(s) in '{folder_path}'. Processing...")
+
+    for file_name in json_files:
+        file_path = os.path.join(folder_path, file_name)
+
         with open(file_path, "r", encoding="utf-8") as f:
-            game_data = json.load(f)
+            try:
+                game_data = json.load(f)
+            except json.JSONDecodeError:
+                print(f"Skipping invalid JSON file: {file_name}")
+                continue
 
         scheduled_date = game_data.get("scheduledDate", "")
 
@@ -49,7 +72,7 @@ def process_volleyball_games(json_files, output_csv_path):
 
         my_team_players = {}
         for player in roster:
-            p_id = player["id"]
+            p_id = player.get("id")
             first_name = player.get("name", {}).get("first", "")
             last_name = player.get("name", {}).get("last", "")
             full_name = f"{first_name} {last_name}".strip()
@@ -58,7 +81,6 @@ def process_volleyball_games(json_files, output_csv_path):
             my_team_players[p_id] = {"name": full_name, "jersey": jersey}
 
         # Aggregate stats across all sets for players in your team
-        # Structure: player_totals[player_id][category_key] = total_value
         player_totals = defaultdict(lambda: defaultdict(int))
 
         sets = game_data.get("sets", [])
@@ -69,7 +91,7 @@ def process_volleyball_games(json_files, output_csv_path):
 
                 # Filter only for players on your team roster
                 if p_id in my_team_players:
-                    # Flatten nested dictionary categories
+                    # Sum up category stats
                     for cat in [
                         "attack",
                         "serve",
@@ -81,7 +103,7 @@ def process_volleyball_games(json_files, output_csv_path):
                         for stat, val in box.get(cat, {}).items():
                             player_totals[p_id][f"{cat}_{stat}"] += val
 
-                    # Add misc stats
+                    # Sum up misc stats
                     misc = box.get("misc", {})
                     player_totals[p_id]["pointsPlayed"] += misc.get(
                         "pointsPlayed", 0
@@ -93,10 +115,6 @@ def process_volleyball_games(json_files, output_csv_path):
         # Build CSV rows for this game
         for p_id, info in my_team_players.items():
             stats = player_totals[p_id]
-
-            # Optional: skip players who played 0 points in the match
-            # if stats["pointsPlayed"] == 0:
-            #     continue
 
             row = [
                 scheduled_date,
@@ -127,26 +145,24 @@ def process_volleyball_games(json_files, output_csv_path):
             ]
             all_rows.append(row)
 
-    # Sort output chronologically by scheduledDate, then by Player Name
+    # Sort ALL extracted rows chronologically by scheduledDate, then by player name
     all_rows.sort(key=lambda x: (x[0], x[1]))
 
-    # Write out to CSV file
+    # Write output to CSV
     with open(output_csv_path, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         writer.writerow(csv_headers)
         writer.writerows(all_rows)
 
     print(
-        f"Successfully exported {len(all_rows)} player performance entries to {output_csv_path}"
+        f"Successfully aggregated {len(all_rows)} player performance rows across all matches."
     )
+    print(f"Output saved to: {output_csv_path}")
 
 
-# --- Usage Example ---
+# --- Main Execution Block ---
 if __name__ == "__main__":
-    # Specify your JSON file paths here
-    json_files_list = ["game1.json"]  # Add 'game2.json', 'game3.json', etc.
+    folder_directory = "match_data"
+    output_filename = "team_performance_chronological.csv"
 
-    # Output CSV file location
-    output_filename = "team_performance_over_time.csv"
-
-    process_volleyball_games(json_files_list, output_filename)
+    process_volleyball_games(folder_directory, output_filename)
