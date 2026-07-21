@@ -2,6 +2,7 @@ import csv
 import json
 import os
 from collections import defaultdict
+from datetime import datetime
 
 
 def get_all_teams(folder_path):
@@ -51,6 +52,25 @@ def calculate_ratio(numerator, denominator):
     return round(numerator / denominator, 3)
 
 
+def format_date(raw_date_str):
+    """Parses ISO date string and returns (datetime_obj, formatted_date_str).
+
+    Format output: YYYY-MM-DD HH:MM (e.g. 2024-10-15 18:30)
+    """
+    if not raw_date_str:
+        return datetime.min, ""
+
+    try:
+        # Standard ISO 8601 handling (e.g., '2024-10-15T18:30:00Z')
+        clean_str = raw_date_str.replace("Z", "+00:00")
+        dt = datetime.fromisoformat(clean_str)
+        formatted_str = dt.strftime("%Y-%m-%d %H:%M")
+        return dt, formatted_str
+    except ValueError:
+        # Fallback if the date format is non-standard
+        return datetime.min, raw_date_str
+
+
 def process_volleyball_games(folder_path, output_csv_path, target_team_name):
     """Processes JSON game files for the target team and exports a chronologically sorted CSV."""
     csv_headers = [
@@ -95,7 +115,7 @@ def process_volleyball_games(folder_path, output_csv_path, target_team_name):
         "pointsWonOnCourt",
     ]
 
-    all_rows = []
+    extracted_entries = []
     json_files = [
         f for f in os.listdir(folder_path) if f.lower().endswith(".json")
     ]
@@ -114,7 +134,8 @@ def process_volleyball_games(folder_path, output_csv_path, target_team_name):
                 print(f"Skipping invalid JSON file: {file_name}")
                 continue
 
-        scheduled_date = game_data.get("scheduledDate", "")
+        raw_date = game_data.get("scheduledDate", "")
+        dt_obj, formatted_date = format_date(raw_date)
 
         # Identify if target team is home or away
         home_team = game_data.get("homeTeam", {})
@@ -168,7 +189,7 @@ def process_volleyball_games(folder_path, output_csv_path, target_team_name):
                         "pointsWonOnCourt", 0
                     )
 
-        # Build CSV rows including calculated Efficiency and Performance scores
+        # Build CSV rows
         for p_id, info in my_team_players.items():
             stats = player_totals[p_id]
 
@@ -202,7 +223,7 @@ def process_volleyball_games(folder_path, output_csv_path, target_team_name):
             )
 
             row = [
-                scheduled_date,
+                formatted_date,
                 info["name"],
                 info["jersey"],
                 # Attack
@@ -242,19 +263,22 @@ def process_volleyball_games(folder_path, output_csv_path, target_team_name):
                 stats["pointsPlayed"],
                 stats["pointsWonOnCourt"],
             ]
-            all_rows.append(row)
 
-    # Sort output chronologically by date, then by player name
-    all_rows.sort(key=lambda x: (x[0], x[1]))
+            # Keep dt_obj alongside row data for accurate chronological sorting
+            extracted_entries.append((dt_obj, info["name"], row))
+
+    # Sort output chronologically by datetime object, then by player name
+    extracted_entries.sort(key=lambda x: (x[0], x[1]))
 
     # Export to CSV
     with open(output_csv_path, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         writer.writerow(csv_headers)
-        writer.writerows(all_rows)
+        for _, _, row in extracted_entries:
+            writer.writerow(row)
 
     print(
-        f"Done! Aggregated {len(all_rows)} player entries with Efficiency & Performance metrics into '{output_csv_path}'."
+        f"Done! Aggregated {len(extracted_entries)} player entries into '{output_csv_path}'."
     )
 
 
