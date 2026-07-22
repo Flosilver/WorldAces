@@ -1,8 +1,9 @@
 import csv
 import json
 import os
+import re
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 
 
 def get_all_teams(folder_path):
@@ -52,27 +53,42 @@ def calculate_ratio(numerator, denominator):
     return round(numerator / denominator, 3)
 
 
+
+
+
 def format_date(raw_date_str):
     """Parses ISO date string and returns (datetime_obj, formatted_date_str).
 
-    Format output: YYYY-MM-DD HH:MM (e.g. 2024-10-15 18:30)
+    Removes timezone offsets to keep all datetime objects naive for safe
+    comparisons.
     """
     if not raw_date_str:
         return datetime.min, ""
 
     try:
-        # Standard ISO 8601 handling (e.g., '2024-10-15T18:30:00Z')
         clean_str = raw_date_str.replace("Z", "+00:00")
         dt = datetime.fromisoformat(clean_str)
+
+        # Convert to naive (remove tzinfo) to avoid timezone mismatch errors
+        if dt.tzinfo is not None:
+            dt = dt.replace(tzinfo=None)
+
         formatted_str = dt.strftime("%Y-%m-%d %H:%M")
         return dt, formatted_str
     except ValueError:
-        # Fallback if the date format is non-standard
         return datetime.min, raw_date_str
 
 
-def process_volleyball_games(folder_path, output_csv_path, target_team_name):
-    """Processes JSON game files for the target team and exports a chronologically sorted CSV."""
+def sanitize_filename(name):
+    """Replaces invalid OS characters with underscores for safe file saving."""
+    return re.sub(r'[\\/*?:"<>|]', "_", name).replace(" ", "_")
+
+
+def process_volleyball_games(folder_path, target_team_name):
+    """Processes JSON game files for the target team and exports a chronologically sorted CSV
+
+    named with team name and latest match date.
+    """
     csv_headers = [
         "scheduledDate",
         "playerName",
@@ -110,12 +126,14 @@ def process_volleyball_games(folder_path, output_csv_path, target_team_name):
         "setting_pass",
         "defense_digs",
         "defense_errors",
-        # Match Involvement
+        # Misc
         "pointsPlayed",
         "pointsWonOnCourt",
     ]
 
     extracted_entries = []
+    latest_dt = datetime.min
+
     json_files = [
         f for f in os.listdir(folder_path) if f.lower().endswith(".json")
     ]
@@ -147,6 +165,10 @@ def process_volleyball_games(folder_path, output_csv_path, target_team_name):
             team_data = away_team
         else:
             continue  # Target team didn't play in this match
+
+        # Track the latest game date for this team
+        if dt_obj > latest_dt:
+            latest_dt = dt_obj
 
         # Build roster map
         roster = team_data.get("roster", [])
@@ -264,28 +286,38 @@ def process_volleyball_games(folder_path, output_csv_path, target_team_name):
                 stats["pointsWonOnCourt"],
             ]
 
-            # Keep dt_obj alongside row data for accurate chronological sorting
             extracted_entries.append((dt_obj, info["name"], row))
+
+    if not extracted_entries:
+        print("No match entries found for the selected team.")
+        return
 
     # Sort output chronologically by datetime object, then by player name
     extracted_entries.sort(key=lambda x: (x[0], x[1]))
 
+    # Construct dynamic output filename: [Sanitized_Team_Name]_[Latest_Date].csv
+    clean_team = sanitize_filename(target_team_name)
+    latest_date_str = (
+        latest_dt.strftime("%Y-%m-%d_%H-%M")
+        if latest_dt != datetime.min
+        else "no_date"
+    )
+    output_filename = f"{clean_team}_{latest_date_str}.csv"
+
     # Export to CSV
-    with open(output_csv_path, "w", newline="", encoding="utf-8") as f:
+    with open(output_filename, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         writer.writerow(csv_headers)
         for _, _, row in extracted_entries:
             writer.writerow(row)
 
-    print(
-        f"Done! Aggregated {len(extracted_entries)} player entries into '{output_csv_path}'."
-    )
+    print(f"Done! Aggregated {len(extracted_entries)} player entries.")
+    print(f"Output saved as: '{output_filename}'")
 
 
 # --- Main Execution Block ---
 if __name__ == "__main__":
     folder_directory = "match_data"
-    output_filename = "team_performance_chronological.csv"
 
     if not os.path.exists(folder_directory):
         print(f"Directory '{folder_directory}' does not exist.")
@@ -296,6 +328,4 @@ if __name__ == "__main__":
             print(f"No team data found in '{folder_directory}'.")
         else:
             selected_team = prompt_user_for_team(available_teams)
-            process_volleyball_games(
-                folder_directory, output_filename, selected_team
-            )
+            process_volleyball_games(folder_directory, selected_team)
